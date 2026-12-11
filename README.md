@@ -61,6 +61,12 @@ Optional `.migrate.json` in the project:
 Open Claude Code in the same folder (memory is looked up by path), and do not keep working on the old PC without
 packing again. Do not run the same long-running jobs on both PCs at once (account/IP limits, diverging databases).
 
+## Related
+
+[KCC: Kiro Claude Compatibility](https://github.com/panchito133/kiro-claude-compatibility) makes Kiro work like Claude Code and
+migrates a Claude Code project to Kiro on the same PC. This repository is the other direction of travel: the same
+Claude setup on a different PC.
+
 ## Tests
 
 `python -m unittest discover -s tests` runs end-to-end tests (pack, install, merge, never overwriting) in temporary

@@ -61,6 +61,12 @@ lista antes de empaquetar.
 Abre Claude Code en la misma carpeta (la memoria se busca por ruta) y no sigas trabajando en el PC viejo sin volver a
 empaquetar. No lances los mismos procesos largos en los dos PCs a la vez (límites por cuenta/IP, bases que divergen).
 
+## Relacionado
+
+[KCC: Kiro Claude Compatibility](https://github.com/panchito133/kiro-claude-compatibility) hace que Kiro trabaje como
+Claude Code y migra un proyecto de Claude Code a Kiro en el mismo PC. Este repositorio es el otro caso: el mismo
+entorno de Claude en otro PC.
+
 ## Tests
 
 `python -m unittest discover -s tests` ejecuta pruebas de principio a fin (empaquetar, instalar, fusionar, no pisar) en
