@@ -13,7 +13,7 @@ Tool (Python, standard library only; it also ships inside every zip as `migrate.
 
 ```
 python "{{SKILL_DIR}}/scripts/migrate.py" pack    "<project>" [--out DIR] [--memory-cwd "<path>"] [--apply]
-python "{{SKILL_DIR}}/scripts/migrate.py" install "<package.zip>" --dest "<path>" [--memory-cwd "<path>"] [--apply] [--install-deps]
+python "{{SKILL_DIR}}/scripts/migrate.py" install "<package.zip>" --dest "<path>" [--memory-cwd "<path>"] [--apply] [--install-deps] [--run-verify]
 ```
 
 **Without `--apply` it only simulates.** Always: 1) simulate, 2) show the user the plan, 3) ask for their OK, 4) `--apply`.
@@ -30,8 +30,9 @@ python "{{SKILL_DIR}}/scripts/migrate.py" install "<package.zip>" --dest "<path>
 4. `--apply` creates `<project>-migration-<date>.zip`: code + `.git` + SQLite databases (consistent copy using the
    backup API) + memory + `manifest.json` (hashes, rows per table) + `README-MIGRATION.md` + this script.
    It verifies the zip's integrity at the end.
-5. Never included: cookies, sessions, `.env`, keys, logs, `__pycache__`, `node_modules`, venv and old
-   backups (the 2 most recent are kept).
+5. Never included: cookie and session files, `.env*`, keys and certificates, logs, SQLite `-wal`/`-shm` files,
+   `__pycache__`, `node_modules`, venv and old backups such as `*.bak` or `data.backup-2026.db` (the 2 most recent
+   are kept). Source code is never excluded for its name (`session_manager.py` is packed).
 
 ## Install (destination PC)
 
@@ -48,8 +49,9 @@ The installer reads the zip through `manifest.json`, so packages made by older v
    - Claude memory: copies what is missing, anything different goes to `*.migrated.md`, `MEMORY.md` only gets
      lines appended. **Never overwrite Claude memory notes.**
 3. It stops at the first error. It does not install dependencies unless `--install-deps` is given; otherwise it only lists them.
-4. At the end it verifies: files present, rows per table equal to the manifest, and the project's `verify`
-   command (`.migrate.json`).
+4. At the end it verifies: files present (and identical on a fresh install), rows per table equal to the
+   manifest. The package's `verify` command (`.migrate.json`) is shown in the plan and runs ONLY with
+   `--run-verify`: show it to the user and add the flag only if they recognise it. Exit code 2 = problems found.
 
 ## Optional project config: `.migrate.json`
 

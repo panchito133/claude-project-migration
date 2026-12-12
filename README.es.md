@@ -27,7 +27,9 @@ respaldos viejos (se guardan los 2 más recientes). Se niega a empaquetar si hay
   por tabla, para que decidas cuál está más completa.
 - **Memoria de Claude:** copia lo que falta, las notas distintas van a `*.migrated.md`; `MEMORY.md` solo gana líneas.
 
-Se detiene al primer error y no instala dependencias salvo que pases `--install-deps`.
+Se detiene al primer error y no instala dependencias salvo que pases `--install-deps`. El comando de
+comprobación del paquete (`verify`, abajo) aparece en el plan y solo se ejecuta con `--run-verify`, así que un zip
+ajeno no puede ejecutar nada en tu PC.
 
 Todo **simula por defecto**; no se escribe nada hasta añadir `--apply`.
 
@@ -40,7 +42,7 @@ Copia esta carpeta a `~/.claude/skills/project-migration` (Claude Code) o a
 
 ```
 python scripts/migrate.py pack    "<proyecto>" [--out DIR] [--memory-cwd "<ruta>"] [--apply]
-python scripts/migrate.py install "<paquete.zip>" --dest "<ruta>" [--memory-cwd "<ruta>"] [--apply] [--install-deps]
+python scripts/migrate.py install "<paquete.zip>" --dest "<ruta>" [--memory-cwd "<ruta>"] [--apply] [--install-deps] [--run-verify]
 ```
 
 Ejecuta cada uno primero sin `--apply` para ver el plan.

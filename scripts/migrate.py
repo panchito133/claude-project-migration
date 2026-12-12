@@ -10,16 +10,42 @@ Optional configuration in <project>/.migrate.json:
   {"exclude": ["*.tmp"], "keep_backups": 2, "verify": "python app.py doctor",
    "warn_processes": ["app.py"], "tools": ["ffmpeg", "node"]}
 """
-import argparse, fnmatch, hashlib, json, os, re, shutil, sqlite3, subprocess, sys, tempfile, zipfile
+import argparse, fnmatch, hashlib, json, os, re, shutil, sqlite3, subprocess, sys, tempfile, urllib.parse, zipfile
 from datetime import datetime
 from pathlib import Path
 
 VERSION = 2
 EXCL_DIRS = {"__pycache__", "node_modules", ".venv", "venv", ".mypy_cache", ".pytest_cache", ".idea", ".vscode"}
-EXCL_GLOBS = ["*.pyc", "*.log", "*.tmp", ".env", ".env.*", "*cookie*", "*session*", "*.pem", "*.key",
-              "*secret*", "*credential*", "*.sqlite-wal", "*.sqlite-shm", "*.db-wal", "*.db-shm", "*.db-journal"]
+EXCL_GLOBS = ["*.pyc", "*.log", "*.tmp", ".env", ".env.*", "*.env", ".envrc", "*.pem", "*.key", "*.pfx", "*.p12",
+              "id_rsa*", "id_ed25519*", "cookies*.txt", "cookies*.json", "*.cookies", "*.session", "*.session-journal",
+              "secrets.json", "secrets.toml", "secrets.yml", "secrets.yaml", "credentials*.json", "token.json",
+              "*-wal", "*-shm", "*-journal"]  # SQLite side files of ANY database name: the snapshot already has their data
 DB_GLOBS = ["*.db", "*.sqlite", "*.sqlite3"]
-BACKUP_HINT = re.compile(r"(backup|respaldo|\.bak)", re.I)
+BACKUP_HINT = re.compile(r"(backup|respaldo)", re.I)
+BACKUP_TYPES = (".db", ".sqlite", ".sqlite3", ".zip", ".7z", ".tar", ".gz", ".rar")
+
+
+def is_backup(name):
+    """Old copies, judged by the FILE name only: x.bak, data.backup-2026.db, respaldo.zip. Never source code."""
+    low = name.lower()
+    return low.endswith((".bak", ".old")) or (bool(BACKUP_HINT.search(low)) and low.endswith(BACKUP_TYPES))
+
+
+def ro_uri(path):
+    """Read-only SQLite URI; the path is escaped so '#', '?' or '%' in a folder name are not cut off."""
+    return "file:///" + urllib.parse.quote(Path(path).resolve().as_posix().lstrip("/"), safe="/:") + "?mode=ro"
+
+
+def inside(base, rel):
+    """base/rel, refusing anything that would land outside base (zip from elsewhere: '..', absolute, drive)."""
+    base = Path(base).resolve()
+    t = (base / rel).resolve()
+    if base not in t.parents:
+        die(f"Dangerous path in the package: {rel}")
+    return t
+
+
+SAFE_NOTE = re.compile(r"^[^/\\:*?\"<>|]+\.md$")
 MEM_ROOT = Path.home() / ".claude" / "projects"
 
 
@@ -107,10 +133,10 @@ def collect(proj, cfg):
             low = fn.lower()
             if any(fnmatch.fnmatch(low, g) for g in EXCL_GLOBS + extra):
                 exc.append((str(rel), "secret, log or temp file"))
-            elif any(fnmatch.fnmatch(low, g) for g in DB_GLOBS) and not BACKUP_HINT.search(str(rel)):
-                dbs.append(rel)
-            elif BACKUP_HINT.search(str(rel)):
+            elif is_backup(fn):
                 backups.append(rel)
+            elif any(fnmatch.fnmatch(low, g) for g in DB_GLOBS):
+                dbs.append(rel)
             else:
                 inc.append(rel)
     backups.sort(key=lambda r: (proj / r).stat().st_mtime, reverse=True)
@@ -120,7 +146,7 @@ def collect(proj, cfg):
 
 
 def db_counts(path):
-    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    con = sqlite3.connect(ro_uri(path), uri=True)
     try:
         tabs = [r[0] for r in con.execute("select name from sqlite_master where type='table' and name not like 'sqlite_%'")]
         out = {}
@@ -137,7 +163,7 @@ def db_counts(path):
 def snapshot_db(src, dst):
     """Consistent copy using the SQLite backup API (works even if the database is in use)."""
     Path(dst).parent.mkdir(parents=True, exist_ok=True)
-    a = sqlite3.connect(f"file:{src}?mode=ro", uri=True)
+    a = sqlite3.connect(ro_uri(src), uri=True)
     b = sqlite3.connect(dst)
     try:
         a.backup(b)
@@ -278,6 +304,8 @@ def merge_memory(z, man, mdir, apply):
     """Never overwrites: copies what is missing; if different, writes .migrated.md; MEMORY.md only gets lines appended."""
     notes = []
     for name in man["memory"]:
+        if not SAFE_NOTE.match(name) or name in (".md", "..md"):
+            die(f"Dangerous memory note name in the package: {name!r}")
         src = z.read(f"memory/{name}")
         dst = mdir / name
         if not dst.exists():
@@ -306,6 +334,8 @@ def cmd_install(a):
     if not zp.is_file():
         die(f"Does not exist: {zp}")
     dest = Path(a.dest).resolve()
+    if dest.exists() and not dest.is_dir():
+        die(f"--dest is a file, not a folder: {dest}")
     with zipfile.ZipFile(zp) as z:
         if z.testzip():
             die("Corrupt zip")
@@ -330,6 +360,10 @@ def cmd_install(a):
         print(f"  - Claude memory -> {mdir}")
         for st, n in mem:
             print(f"      {n}: {st}")
+        if man.get("verify"):
+            print(f"  - project check command from the package: {man['verify']!r}")
+            print("      " + ("WILL run at the end (--run-verify)" if a.run_verify else
+                            "NOT run: read it, and add --run-verify only if you trust it"))
         if not a.apply:
             print("\nSIMULATION: nothing was written. Repeat with --apply to install.")
             return
@@ -341,7 +375,7 @@ def cmd_install(a):
             apply_merge(z, man, dest)
         merge_memory(z, man, mdir, apply=True)
         deps(dest, a.install_deps)
-        verify(man, dest, z)
+        return verify(man, dest, fresh=not exists, run_cmd=a.run_verify)
 
 
 def merge_plan(z, man, dest):
@@ -354,7 +388,7 @@ def merge_plan(z, man, dest):
     for rel in man["files"]:
         if rel.startswith(".git/"):
             continue
-        d = dest / rel
+        d = inside(dest, rel)
         if not d.exists():
             new += 1
         elif man["files"][rel] and sha(d) != man["files"][rel]:
@@ -367,11 +401,13 @@ def merge_plan(z, man, dest):
 
 
 def apply_merge(z, man, dest):
-    stamp = datetime.now().strftime("%Y%m%d-%H%M")
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     inbox = dest / "_migration" / stamp
     use_git = man["git"] and (dest / ".git").exists()
     if use_git:
-        dirty = git(dest, "status", "--porcelain")
+        # our own inbox (_migration/) from an earlier install does not count as a local change
+        dirty = "\n".join(l for l in git(dest, "status", "--porcelain").splitlines()
+                          if l[3:].strip('"').split("/")[0] != "_migration")
         if dirty:
             die("The destination has uncommitted changes (commit or stash and repeat; if they are files the package "
                 "deliberately excluded, such as cookies, there is no need to restore them: commit the deletion):\n"
@@ -394,7 +430,7 @@ def apply_merge(z, man, dest):
         if not n.startswith("project/") or n.endswith("/") or n.startswith("project/.git/"):
             continue
         rel = n[len("project/"):]
-        d = dest / rel
+        d = inside(dest, rel)
         data = z.read(n)
         if rel in man["databases"]:
             if not d.exists():
@@ -411,8 +447,9 @@ def apply_merge(z, man, dest):
                     print(f"database {rel}: same tables and rows, left untouched")
         elif not d.exists():
             d.parent.mkdir(parents=True, exist_ok=True); d.write_bytes(data)
-        elif hashlib.sha256(data).hexdigest() != sha(d) and not use_git:
-            t = inbox / rel
+        elif hashlib.sha256(data).hexdigest() != sha(d):
+            # with git too: the package may carry uncommitted changes the merge cannot bring
+            t = inside(inbox, rel)
             t.parent.mkdir(parents=True, exist_ok=True); t.write_bytes(data)
             print(f"different, saved at {t}")
 
@@ -430,23 +467,35 @@ def deps(dest, do_install):
         print("dependencies: package.json found (run npm install)")
 
 
-def verify(man, dest, z):
+def verify(man, dest, fresh, run_cmd=False):
+    """Checks the result. On a fresh install every file must match its packed hash; on a merge the
+    destination's own versions are kept on purpose, so only presence is checked. .git is git's business."""
     print("-- Verification --")
     bad = 0
     for rel, h in man["files"].items():
-        if h and (dest / rel).exists() is False:
+        if not h or rel.startswith(".git/"):
+            continue
+        d = dest / rel
+        if not d.exists():
             print("missing:", rel); bad += 1
+        elif fresh and sha(d) != h:
+            print("content differs from the package:", rel); bad += 1
     for rel, tabs in man["databases"].items():
         d = dest / rel
         if d.exists():
             now = db_counts(d)
             diff = {t: (tabs[t], now.get(t)) for t in tabs if tabs[t] is not None and now.get(t) != tabs[t]}
             print(f"database {rel}: " + ("rows match" if not diff else f"DIFFERS (package, now): {diff}"))
-    if man.get("verify"):
+            alt = d.with_name(d.stem + ".migrated" + d.suffix)
+            bad += bool(diff) and not alt.exists()  # a kept .migrated copy is the expected outcome of a merge
+        else:
+            print("missing database:", rel); bad += 1
+    if man.get("verify") and run_cmd:
         print(f"project verification: {man['verify']}")
         r = subprocess.run(man["verify"], shell=True, cwd=dest)
         bad += bool(r.returncode)
     print("RESULT:", "OK" if not bad else f"{bad} problem(s), see above")
+    return bad
 
 
 def main():
@@ -456,9 +505,11 @@ def main():
     p.add_argument("--apply", action="store_true")
     i = sp.add_parser("install"); i.add_argument("package"); i.add_argument("--dest", required=True)
     i.add_argument("--memory-cwd"); i.add_argument("--apply", action="store_true"); i.add_argument("--install-deps", action="store_true")
+    i.add_argument("--run-verify", action="store_true", help="run the package's check command (shown in the plan)")
     a = ap.parse_args()
     try:
-        {"pack": cmd_pack, "install": cmd_install}[a.cmd](a)
+        if {"pack": cmd_pack, "install": cmd_install}[a.cmd](a):
+            sys.exit(2)  # verification found problems
     except Stop as e:
         print("ERROR:", e, file=sys.stderr)
         sys.exit(1)

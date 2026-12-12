@@ -27,7 +27,9 @@ or old backups (only the 2 newest are kept). It refuses to pack while the projec
   are compared, so you decide which one is more complete.
 - **Claude memory:** copies what is missing, differing notes go to `*.migrated.md`; `MEMORY.md` only gains lines.
 
-It stops at the first error and installs no dependencies unless you pass `--install-deps`.
+It stops at the first error and installs no dependencies unless you pass `--install-deps`. The package's own
+check command (`verify` below) is shown in the plan and only runs with `--run-verify`, so a zip from someone
+else cannot run anything on your PC.
 
 Everything **simulates by default**; nothing is written until you add `--apply`.
 
@@ -40,7 +42,7 @@ Copy this folder to `~/.claude/skills/project-migration` (Claude Code) or `<proj
 
 ```
 python scripts/migrate.py pack    "<project>" [--out DIR] [--memory-cwd "<path>"] [--apply]
-python scripts/migrate.py install "<package.zip>" --dest "<path>" [--memory-cwd "<path>"] [--apply] [--install-deps]
+python scripts/migrate.py install "<package.zip>" --dest "<path>" [--memory-cwd "<path>"] [--apply] [--install-deps] [--run-verify]
 ```
 
 Run each without `--apply` first to see the plan.
